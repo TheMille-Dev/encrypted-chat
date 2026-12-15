@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "encrypted-chat"
+version = "2.0.0a1"
+description = "Terminal chat with individually verified Noise XX sessions"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = ["textual>=1,<10", "noiseprotocol==0.3.1", "cryptography>=46"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.11", "build>=1"]
+
+[project.scripts]
+encrypted-chat-server = "encrypted_chat.server:main"
+encrypted-chat-client = "encrypted_chat.client:main"
+
+[tool.setuptools]
+packages = ["encrypted_chat"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
