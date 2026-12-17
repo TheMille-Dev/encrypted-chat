@@ -4,12 +4,16 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "encrypted-chat"
-version = "2.0.0a1"
+version = "2.0.0a2"
 description = "Terminal chat with individually verified Noise XX sessions"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
 dependencies = ["textual>=1,<10", "noiseprotocol==0.3.1", "cryptography>=46"]
+
+[project.urls]
+Source = "https://github.com/TheMille-Dev/encrypted-chat"
+Security = "https://github.com/TheMille-Dev/encrypted-chat/security/policy"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.11", "build>=1"]

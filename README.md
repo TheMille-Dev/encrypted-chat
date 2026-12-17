@@ -4,13 +4,13 @@ A terminal chat for small groups. Each pair of contacts establishes a separate
 [Noise XX](https://noiseprotocol.org/noise.html) session through a TCP relay.
 You decide who receives messages by verifying contacts individually.
 
-**Experimental · v2 alpha · Python 3.10+**
+**Experimental · v2 alpha · Python 3.10+ with TLS 1.3 support**
 No independent audit. Use test data while evaluating it. The v2 protocol is
 incompatible with the original client and server.
 
 ## Try it locally
 
-Install into a virtual environment. On Windows PowerShell, activate with
+Use a maintained Python release in a virtual environment. On Windows PowerShell, activate with
 `.\.venv\Scripts\Activate.ps1` instead of the source command below.
 
 ```sh
@@ -31,6 +31,7 @@ Open three terminals with that environment active. Run one command per terminal.
 
 The default address is `127.0.0.1:8443`. Both commands accept `--host` and
 `--port`. Keep the relay on loopback for this demo.
+`localhost` maps to `127.0.0.1`; use `::1` explicitly for IPv6 loopback.
 
 ### Verify before sending
 
@@ -55,6 +56,36 @@ have different contact lists. Use `/msg NAME TEXT` for one person.
 | `/help` | Show commands |
 | `/quit` | Exit the client |
 
+## Running on a private network
+
+Only the loopback demo can run without TLS. Outside loopback **both ends
+require TLS 1.3**. Upgrade both ends together; there is no fallback to
+unencrypted TCP. Keep the relay on a trusted network behind access controls.
+It does not authenticate users or provide accounts.
+
+For example, suppose `chat.example.net` resolves to the relay's private
+address, `192.0.2.10`. Replace these examples with your own host and address.
+Install a PEM certificate chain valid for that hostname and a matching
+unencrypted PEM key readable only by the relay account. Keep both outside
+the checkout. Never give the private key to clients.
+
+```sh
+encrypted-chat-server --host 192.0.2.10 --certfile /etc/chat/chain.pem --keyfile /etc/chat/key.pem
+encrypted-chat-client alice --host chat.example.net
+```
+
+Clients verify the hostname and use the system trust store. With a private
+CA, add `--cafile /path/to/ca.pem` to the client command. Obtain the public
+CA certificate through a trusted channel. On loopback, pass `--tls` or
+`--cafile` to the client when the relay has a certificate. Do not ignore a
+certificate error. **TLS verifies the relay, not the other people in the chat.**
+Always exchange and verify the contact codes as described above.
+
+The relay disconnects a client that sends no complete frame for 30 minutes,
+even if that client is receiving messages. Change this with `--idle-timeout`
+(1–86400 seconds). Stop the relay with Ctrl+C or, on Unix, SIGTERM.
+Restarting it disconnects everyone; reconnect and compare fresh codes.
+
 ## Security model
 
 The relay routes frames by username. Clients perform the handshake, verify
@@ -75,7 +106,10 @@ ruff format --check .
 python -m build
 ```
 
-The tests use ephemeral loopback ports. They exercise Noise sessions, three
-clients on a real TCP relay and two headless Textual interfaces.
+Tests use ephemeral loopback ports and generate temporary TLS keys. They cover
+Noise sessions, certificate checks, connection cleanup, three clients on a real
+relay and two headless Textual interfaces. [CI](https://github.com/TheMille-Dev/encrypted-chat/actions)
+builds the source distribution and wheel and tests the installed package on
+Linux and Windows.
 
 [MIT license](LICENSE)

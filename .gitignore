@@ -8,4 +8,7 @@ build/
 dist/
 keys/
 *.key
+*.pem
+*.pfx
+*.p12
 .env

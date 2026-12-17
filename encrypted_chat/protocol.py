@@ -4,6 +4,7 @@ import re
 
 MAX_FRAME = 8192
 MAX_USERS = 32
+MAX_QUEUED_BYTES = 256 * 1024
 
 
 def name(value):
@@ -22,7 +23,10 @@ async def read(reader):
 def send(writer, data):
     if not 0 < len(data) <= MAX_FRAME:
         raise ValueError("Invalid frame size")
-    if writer.is_closing() or writer.transport.get_write_buffer_size() > 262144:
+    if (
+        writer.is_closing()
+        or writer.transport.get_write_buffer_size() + 2 + len(data) > MAX_QUEUED_BYTES
+    ):
         writer.close()
         raise ConnectionError("Connection unavailable")
     writer.write(len(data).to_bytes(2, "big") + data)

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import ssl
 
 from cryptography.exceptions import InvalidTag
 from noise.exceptions import NoiseHandshakeError, NoiseInvalidMessage, NoiseValueError
@@ -10,6 +11,19 @@ from textual.widgets import Input, RichLog
 
 from .protocol import MAX_USERS, name, read, send, split
 from .session import Session
+from .transport import (
+    CONNECT_TIMEOUT,
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    address,
+    client_context,
+    close_stream,
+    port_number,
+)
+
+
+class RegistrationRejected(ValueError):
+    """The relay could not reserve the requested username."""
 
 
 class Client:
@@ -17,18 +31,59 @@ class Client:
         self.user = name(username)
         self.display = display
         self.peers = {}
+        self.reader = None
         self.writer = None
+        self._registration = None
 
-    async def connect(self, host, port):
-        self.reader, self.writer = await asyncio.open_connection(host, port)
-        send(self.writer, self.user.encode())
-        if await read(self.reader) != b"=":
-            raise ValueError("Name unavailable or relay full")
+    async def connect(self, host, port, *, tls=False, cafile=None):
+        if self.writer is not None or self._registration is not None:
+            raise ValueError("Close the current connection before reconnecting.")
+        endpoint = address(host)
+        context = client_context(host, tls=tls, cafile=cafile)
+
+        async def register():
+            reader, writer = await asyncio.open_connection(
+                endpoint,
+                port,
+                ssl=context,
+                server_hostname=host if context else None,
+            )
+            try:
+                send(writer, self.user.encode())
+                await writer.drain()
+                if await read(reader) != b"=":
+                    raise RegistrationRejected("Name unavailable or relay full.")
+            except BaseException:
+                await close_stream(writer)
+                raise
+            self.reader, self.writer = reader, writer
+
+        self._registration = asyncio.create_task(register())
+        try:
+            await asyncio.wait_for(self._registration, CONNECT_TIMEOUT)
+        finally:
+            self._registration = None
+
+    def _detach(self):
+        if self._registration is not None:
+            self._registration.cancel()
+        self.peers.clear()
+        writer = self.writer
+        self.reader = self.writer = None
+        return writer
 
     def close(self):
-        self.peers.clear()
-        if self.writer:
-            self.writer.close()
+        writer = self._detach()
+        if writer is not None:
+            writer.close()
+
+    async def aclose(self):
+        registration = self._registration
+        writer = self._detach()
+        if writer is not None:
+            await close_stream(writer)
+        if registration is not None:
+            await asyncio.gather(registration, return_exceptions=True)
 
     def status(self, peer):
         session = self.peers[peer]
@@ -43,7 +98,12 @@ class Client:
         return f"{peer} | connecting"
 
     async def receive(self):
-        frame = await read(self.reader)
+        reader = self.reader
+        if reader is None:
+            raise ConnectionError("Not connected")
+        frame = await read(reader)
+        if reader is not self.reader:
+            raise ConnectionError("Connection superseded")
         kind, data = frame[:1], frame[1:]
         if kind == b">":
             peer, packet = split(data)
@@ -102,8 +162,15 @@ class Client:
                 "Exchange distinct codes over a trusted channel. Enter THEIR code. Plain text goes to ALL verified contacts."
             )
             return
-        if line.startswith(("/verify ", "/msg ")):
-            cmd, peer, value = line.split(" ", 2)
+        if line.lstrip().startswith("/"):
+            parts = line.split(maxsplit=2)
+            cmd = parts[0]
+            if cmd not in ("/verify", "/msg"):
+                raise ValueError("Unknown command. Type /help.")
+            if len(parts) != 3:
+                usage = "/verify NAME CODE" if cmd == "/verify" else "/msg NAME TEXT"
+                raise ValueError(f"Usage: {usage}")
+            _, peer, value = parts
             session = self.peers.get(peer)
             if not session:
                 raise ValueError("No active session with that contact.")
@@ -113,8 +180,6 @@ class Client:
                 return
             session.message(value, True)
             self.display(f"[private to {peer}] me: {value}")
-        elif line.startswith("/"):
-            raise ValueError("Unknown command. Type /help.")
         else:
             targets = [p for p, s in self.peers.items() if s and s.ready]
             if not targets:
@@ -127,9 +192,11 @@ class Client:
 class Chat(App):
     CSS = "RichLog { height: 1fr; } Input { dock: bottom; }"
 
-    def __init__(self, username, host, port):
+    def __init__(self, username, host, port, *, tls=False, cafile=None):
         super().__init__()
         self.address = host, port
+        self.tls = tls
+        self.cafile = cafile
         self.history = []
         self.chat = Client(username, self.show_line)
 
@@ -148,18 +215,32 @@ class Chat(App):
     async def listen(self):
         field = self.query_one(Input)
         try:
-            await asyncio.wait_for(self.chat.connect(*self.address), 10)
+            await self.chat.connect(*self.address, tls=self.tls, cafile=self.cafile)
             field.disabled = False
-            field.placeholder = f"{self.chat.user} | Message verified contacts or type /help"
+            field.placeholder = f"{self.chat.user} | All verified contacts | /msg NAME TEXT for one"
             field.focus()
+            if self.chat.writer.get_extra_info("ssl_object"):
+                self.show_line("Relay certificate verified over TLS. Verify contacts separately.")
+            else:
+                self.show_line("Local demo: no TLS to the relay. Verify contacts separately.")
             self.chat.submit("/help")
             while True:
                 await self.chat.receive()
-        except (ValueError, EOFError, OSError, asyncio.TimeoutError):
-            self.show_line("Disconnected. Check address and username. Press Ctrl+Q to exit.")
+        except ssl.SSLCertVerificationError:
+            self.show_line("Relay certificate not trusted. Check hostname and CA. Ctrl+Q to exit.")
+        except ssl.SSLError:
+            self.show_line("TLS failed. Check relay and CA settings. Ctrl+Q to exit.")
+        except (FileNotFoundError, PermissionError):
+            self.show_line("Check network and CA file permissions. Ctrl+Q to exit.")
+        except RegistrationRejected:
+            self.show_line("Username unavailable or relay full. Ctrl+Q to exit.")
+        except asyncio.TimeoutError:
+            self.show_line("Connection timed out. Check relay address. Ctrl+Q to exit.")
+        except (ValueError, EOFError, OSError):
+            self.show_line("Disconnected. Check relay settings and reconnect. Ctrl+Q to exit.")
         finally:
             field.disabled = True
-            self.chat.close()
+            await self.chat.aclose()
 
     def on_input_submitted(self, event: Input.Submitted):
         line = event.value.strip()
@@ -184,8 +265,12 @@ class Chat(App):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("username", type=name)
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8443)
+    parser.add_argument(
+        "--host", default=DEFAULT_HOST, help="Relay hostname or IP (default: 127.0.0.1)"
+    )
+    parser.add_argument("--port", type=port_number, default=DEFAULT_PORT)
+    parser.add_argument("--tls", action="store_true", help="Require TLS even on loopback")
+    parser.add_argument("--cafile", help="Trust a private CA bundle in PEM format; implies --tls")
     Chat(**vars(parser.parse_args())).run()
 
 
