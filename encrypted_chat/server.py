@@ -90,10 +90,12 @@ class Relay:
 
 
 @asynccontextmanager
-async def listening(host, port, *, certfile=None, keyfile=None, idle_timeout=DEFAULT_IDLE_TIMEOUT):
+async def listening(
+    host, port, *, certfile=None, keyfile=None, client_ca=None, idle_timeout=DEFAULT_IDLE_TIMEOUT
+):
     """Keep the listener and all accepted application connections in one scope."""
     host = address(host)
-    context = server_context(host, certfile=certfile, keyfile=keyfile)
+    context = server_context(host, certfile=certfile, keyfile=keyfile, client_ca=client_ca)
     relay = Relay(idle_timeout)
     server = await asyncio.start_server(
         relay.handle,
@@ -123,6 +125,8 @@ async def serve(host, port, **options):
                     break
                 signals.append(sig)
             mode = "TLS 1.3" if options.get("certfile") else "local demo"
+            if options.get("client_ca"):
+                mode = "mutual TLS 1.3"
             for sock in server.sockets:
                 ip, bound_port = sock.getsockname()[:2]
                 label = f"[{ip}]" if ":" in ip else ip
@@ -139,6 +143,9 @@ def main():
     parser.add_argument("--port", type=port_number, default=DEFAULT_PORT)
     parser.add_argument("--certfile", help="TLS certificate chain in PEM format")
     parser.add_argument("--keyfile", help="TLS private key in a protected PEM file")
+    parser.add_argument(
+        "--client-ca", help="Require a client certificate signed by this private CA (PEM)"
+    )
     parser.add_argument(
         "--idle-timeout",
         type=int,

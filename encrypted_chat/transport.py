@@ -33,23 +33,38 @@ def _loopback(host):
         return False
 
 
-def client_context(host, *, tls=False, cafile=None):
-    if not tls and cafile is None and _loopback(host):
+def _load_identity(context, certfile, keyfile):
+    # Never block the terminal or a background service on an OpenSSL prompt.
+    context.load_cert_chain(certfile, keyfile, password=lambda: b"")
+
+
+def client_context(host, *, tls=False, cafile=None, client_cert=None, client_key=None):
+    identity = client_cert is not None or client_key is not None
+    if identity and not (client_cert and client_key):
+        raise ValueError("Provide --client-cert and --client-key together.")
+    if not identity and not tls and cafile is None and _loopback(host):
         return None
     context = ssl.create_default_context(cafile=cafile)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    if identity:
+        _load_identity(context, client_cert, client_key)
     return context
 
 
-def server_context(host, *, certfile=None, keyfile=None):
-    if certfile is None and keyfile is None and _loopback(host):
+def server_context(host, *, certfile=None, keyfile=None, client_ca=None):
+    if certfile is None and keyfile is None and client_ca is None and _loopback(host):
         return None
     if not certfile or not keyfile:
-        raise ValueError("TLS requires both --certfile and --keyfile outside the loopback demo.")
+        raise ValueError(
+            "Provide both --certfile and --keyfile for TLS. Only loopback can omit TLS."
+        )
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
-    # Do not let a background service block on OpenSSL's interactive prompt.
-    context.load_cert_chain(certfile, keyfile, password=lambda: b"")
+    _load_identity(context, certfile, keyfile)
+    if client_ca is not None:
+        # Trust only the group CA, not every public root in the host's trust store.
+        context.load_verify_locations(cafile=client_ca)
+        context.verify_mode = ssl.CERT_REQUIRED
     return context
 
 

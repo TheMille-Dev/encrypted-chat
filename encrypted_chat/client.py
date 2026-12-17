@@ -35,11 +35,11 @@ class Client:
         self.writer = None
         self._registration = None
 
-    async def connect(self, host, port, *, tls=False, cafile=None):
+    async def connect(self, host, port, **tls_options):
         if self.writer is not None or self._registration is not None:
             raise ValueError("Close the current connection before reconnecting.")
         endpoint = address(host)
-        context = client_context(host, tls=tls, cafile=cafile)
+        context = client_context(host, **tls_options)
 
         async def register():
             reader, writer = await asyncio.open_connection(
@@ -192,11 +192,10 @@ class Client:
 class Chat(App):
     CSS = "RichLog { height: 1fr; } Input { dock: bottom; }"
 
-    def __init__(self, username, host, port, *, tls=False, cafile=None):
+    def __init__(self, username, host, port, **tls_options):
         super().__init__()
         self.address = host, port
-        self.tls = tls
-        self.cafile = cafile
+        self.tls_options = tls_options
         self.history = []
         self.chat = Client(username, self.show_line)
 
@@ -215,7 +214,7 @@ class Chat(App):
     async def listen(self):
         field = self.query_one(Input)
         try:
-            await self.chat.connect(*self.address, tls=self.tls, cafile=self.cafile)
+            await self.chat.connect(*self.address, **self.tls_options)
             field.disabled = False
             field.placeholder = f"{self.chat.user} | All verified contacts | /msg NAME TEXT for one"
             field.focus()
@@ -229,15 +228,17 @@ class Chat(App):
         except ssl.SSLCertVerificationError:
             self.show_line("Relay certificate not trusted. Check hostname and CA. Ctrl+Q to exit.")
         except ssl.SSLError:
-            self.show_line("TLS failed. Check relay and CA settings. Ctrl+Q to exit.")
+            self.show_line("TLS failed. Check relay, CA and client certificate. Ctrl+Q to exit.")
         except (FileNotFoundError, PermissionError):
-            self.show_line("Check network and CA file permissions. Ctrl+Q to exit.")
+            self.show_line("Check network and TLS file permissions. Ctrl+Q to exit.")
         except RegistrationRejected:
             self.show_line("Username unavailable or relay full. Ctrl+Q to exit.")
         except asyncio.TimeoutError:
             self.show_line("Connection timed out. Check relay address. Ctrl+Q to exit.")
         except (ValueError, EOFError, OSError):
-            self.show_line("Disconnected. Check relay settings and reconnect. Ctrl+Q to exit.")
+            self.show_line(
+                "Disconnected. Check relay address and any required client certificate. Ctrl+Q to exit."
+            )
         finally:
             field.disabled = True
             await self.chat.aclose()
@@ -271,7 +272,12 @@ def main():
     parser.add_argument("--port", type=port_number, default=DEFAULT_PORT)
     parser.add_argument("--tls", action="store_true", help="Require TLS even on loopback")
     parser.add_argument("--cafile", help="Trust a private CA bundle in PEM format; implies --tls")
-    Chat(**vars(parser.parse_args())).run()
+    parser.add_argument("--client-cert", help="Client certificate chain for mutual TLS (PEM)")
+    parser.add_argument("--client-key", help="Private key for --client-cert (PEM)")
+    args = parser.parse_args()
+    if (args.client_cert is None) != (args.client_key is None):
+        parser.error("Provide --client-cert and --client-key together.")
+    Chat(**vars(args)).run()
 
 
 if __name__ == "__main__":

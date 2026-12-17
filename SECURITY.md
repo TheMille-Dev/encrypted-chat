@@ -52,7 +52,20 @@ to your intended group at the firewall or VPN. Do not expose the relay as a
 hardened public service. Keep the private key outside source control, restrict
 file access and rotate the certificate before expiry. Restart the service to
 load updated files. Keep TLS key logging disabled and avoid recording terminal
-contents. There is no certificate pinning or client certificate authentication.
+contents. There is no certificate pinning.
+
+With `--client-ca` the relay requires a valid TLS client certificate chaining
+to the configured CA before registration. Without it, anyone who can reach
+the relay can register an available name. Use a dedicated group CA, not the
+system trust bundle. This is a gate for devices, not a binding between a
+certificate and a username. Other admitted devices can still claim any free
+name. The relay can see the client's certificate. It can correlate sessions.
+
+The application does not check revocation lists or OCSP, and certificate expiry
+does not close an existing connection. Keep certificate lifetimes short. If a
+device key is lost, restrict access at the network layer, replace the trusted
+group CA and reissue certificates to the remaining devices before restarting
+the relay. Restarting also terminates active sessions.
 
 ## Reporting
 

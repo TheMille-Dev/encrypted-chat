@@ -61,7 +61,7 @@ have different contact lists. Use `/msg NAME TEXT` for one person.
 Only the loopback demo can run without TLS. Outside loopback **both ends
 require TLS 1.3**. Upgrade both ends together; there is no fallback to
 unencrypted TCP. Keep the relay on a trusted network behind access controls.
-It does not authenticate users or provide accounts.
+By default it does not require client certificates. There are no user accounts.
 
 For example, suppose `chat.example.net` resolves to the relay's private
 address, `192.0.2.10`. Replace these examples with your own host and address.
@@ -85,6 +85,25 @@ The relay disconnects a client that sends no complete frame for 30 minutes,
 even if that client is receiving messages. Change this with `--idle-timeout`
 (1–86400 seconds). Stop the relay with Ctrl+C or, on Unix, SIGTERM.
 Restarting it disconnects everyone; reconnect and compare fresh codes.
+
+### Restricting access to a group
+
+For a closed group, enable **mutual TLS**. Use a private certificate authority
+(CA) dedicated to the group and issue a separate, short-lived TLS client
+certificate for each device. Keep the CA signing key off the relay. Give the
+relay only the public CA certificate. Keep each device's unencrypted PEM key
+private and readable only by its owner.
+
+```sh
+encrypted-chat-server --host 192.0.2.10 --certfile /etc/chat/chain.pem --keyfile /etc/chat/key.pem --client-ca /etc/chat/group-ca.pem
+encrypted-chat-client alice --host chat.example.net --client-cert device.pem --client-key device-key.pem
+```
+
+`--client-ca` on the relay controls **which devices may join**. The client
+still checks the relay certificate, using `--cafile` if needed. These are
+separate trust decisions. Client certificates do not reserve usernames or
+replace contact verification. See [the operating limits](SECURITY.md) before
+relying on this for access control.
 
 ## Security model
 
