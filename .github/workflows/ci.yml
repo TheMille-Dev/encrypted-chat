@@ -1,0 +1,50 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Python ${{ matrix.python }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.10", "3.12", "3.14", "3.15"]
+        include:
+          - os: windows-latest
+            python: "3.14"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build source distribution and install its wheel
+        shell: bash
+        run: |
+          python -m pip install build
+          python -m build
+          wheel=(dist/*.whl)
+          python -m pip install "${wheel[0]}[dev]"
+          python -m pip check
+      - name: Lint and check formatting
+        if: matrix.python == '3.14' && runner.os == 'Linux'
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Check both installed commands
+        run: |
+          encrypted-chat-server --help
+          encrypted-chat-client --help
+      - name: Test the installed package, not the source tree
+        run: python -I -m pytest --import-mode=importlib -q
